@@ -1,0 +1,1 @@
+  -L"D:/vcpkg/installed/x64-windows/lib"  "D:/vcpkg/installed/x64-mingw-dynamic/lib/libglad.a" -lopengl32 "D:/vcpkg/installed/x64-windows/debug/lib/glfw3dll.lib" -lglm -ltinyobjloader -lOpenGL32 -lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 
