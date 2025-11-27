@@ -1,4 +1,4 @@
-// main.cpp
+﻿// main.cpp
 // Modern OpenGL demo: GLAD + GLFW + GLM + stb + tinyobjloader
 // Features: PBR (metallic-roughness) shading, model loading (.obj), textures, camera controls,
 // HDR framebuffer, bloom (bright-pass + gaussian blur ping-pong), screen combine.
@@ -36,7 +36,6 @@ static string readFile(const string& path) {
     }
     stringstream ss; ss << in.rdbuf();
     return ss.str();
-
 }
 
 // -------------------- shader compile helpers --------------------
@@ -91,7 +90,7 @@ static GLuint loadTexture(const string& path, bool srgb = false, bool flip = tru
 
 // -------------------- simple camera --------------------
 struct Camera {
-    glm::vec3 pos = { 0.0f, 1.5f, 6.0f };
+    glm::vec3 pos = { 0.0f, 1.5f, 10.0f };
     glm::vec3 front = { 0.0f, 0.0f, -1.0f };
     glm::vec3 up = { 0.0f, 1.0f, 0.0f };
     float yaw = -90.0f, pitch = -10.0f;
@@ -104,7 +103,7 @@ struct Camera {
         float xoffset = xpos - lastX;
         float yoffset = lastY - ypos;
         lastX = xpos; lastY = ypos;
-        float sensitivity = 0.12f;
+        float sensitivity = 0.18f;
         xoffset *= sensitivity; yoffset *= sensitivity;
         yaw += xoffset; pitch += yoffset;
         if (pitch > 89.0f) pitch = 89.0f; if (pitch < -89.0f) pitch = -89.0f;
@@ -213,7 +212,12 @@ string loadShaderText(const string& name) {
 }
 
 // -------------------- main --------------------
-int SCR_W = 1280, SCR_H = 720;
+int SCR_W = 2560, SCR_H = 1440;
+
+// 新增：行走参数配置（可自定义）
+const float walkSpeed = 2.0f;    // 行走速度（单位：米/秒）
+const float walkRange = 4.0f;    // 来回行走的最大距离（总范围是 ±walkRange，即总长度 8 米）
+const float walkAxis = 0.0f;     // 行走高度（Y轴，避免模型贴地或悬空）
 
 Camera camera;
 float lastFrame = 0.0f;
@@ -264,7 +268,7 @@ struct BloomFBO {
         // HDR framebuffer
         glGenFramebuffers(1, &hdrFBO); glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
         glGenTextures(2, colorBuffers);
-        for (unsigned int i = 0; i < 2; i++) {
+        for (unsigned int i = 0;i < 2;i++) {
             glBindTexture(GL_TEXTURE_2D, colorBuffers[i]);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -283,7 +287,7 @@ struct BloomFBO {
         // ping-pong
         glGenFramebuffers(2, pingpongFBO);
         glGenTextures(2, pingpongColorbuffers);
-        for (unsigned int i = 0; i < 2; i++) {
+        for (unsigned int i = 0;i < 2;i++) {
             glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[i]);
             glBindTexture(GL_TEXTURE_2D, pingpongColorbuffers[i]);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
@@ -308,6 +312,9 @@ int main() {
 
     GLFWwindow* window = glfwCreateWindow(SCR_W, SCR_H, "PBR + Bloom + Model + Camera (GLAD+GLFW)", NULL, NULL);
     if (!window) { cerr << "create window failed\n"; glfwTerminate(); return -1; }
+
+    glfwSetWindowAspectRatio(window,16 ,9);
+
     glfwMakeContextCurrent(window);
     // load glad
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) { cerr << "Failed to initialize GLAD\n"; return -1; }
@@ -371,109 +378,118 @@ int main() {
     glUseProgram(combineProg); glUniform1i(glGetUniformLocation(combineProg, "scene"), 0);
     glUseProgram(combineProg); glUniform1i(glGetUniformLocation(combineProg, "bloomBlur"), 1);
 
-     // time loop
-   float time = 0.0f;
-   while (!glfwWindowShouldClose(window)) {
-       float currentFrame = (float)glfwGetTime();
-       float delta = currentFrame - lastFrame;
-       lastFrame = currentFrame;
-       processKeyboard(delta);
-       time = currentFrame;
+    // time loop
+    float time = 0.0f;
+    while (!glfwWindowShouldClose(window)) {
+        float currentFrame = (float)glfwGetTime();
+        float delta = currentFrame - lastFrame;
+        lastFrame = currentFrame;
+        processKeyboard(delta);
+        time = currentFrame;
 
-       // 1. render scene into floating point framebuffer (HDR)
-       glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.hdrFBO);
-       glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-       // set viewport
-       glViewport(0, 0, SCR_W, SCR_H);
+        // 1. render scene into floating point framebuffer (HDR)
+        glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.hdrFBO);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        // set viewport
+        glViewport(0, 0, SCR_W, SCR_H);
 
-       // use pbr shader
-       glUseProgram(pbrProg);
-       // set matrices
-       glm::mat4 proj = glm::perspective(glm::radians(camera.fov), (float)SCR_W / (float)SCR_H, 0.1f, 100.0f);
-       glm::mat4 view = camera.viewMatrix();
-       glm::mat4 model_m = glm::mat4(1.0f);
-       model_m = glm::rotate(model_m, currentFrame * glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-       // uniforms
-       glUniformMatrix4fv(glGetUniformLocation(pbrProg, "projection"), 1, GL_FALSE, glm::value_ptr(proj));
-       glUniformMatrix4fv(glGetUniformLocation(pbrProg, "view"), 1, GL_FALSE, glm::value_ptr(view));
-       glUniformMatrix4fv(glGetUniformLocation(pbrProg, "model"), 1, GL_FALSE, glm::value_ptr(model_m));
-       glUniform3fv(glGetUniformLocation(pbrProg, "camPos"), 1, glm::value_ptr(camera.pos));
-       glUniform1f(glGetUniformLocation(pbrProg, "time"), time);
+        // use pbr shader
+        glUseProgram(pbrProg);
+        // set matrices
+        glm::mat4 proj = glm::perspective(glm::radians(camera.fov), (float)SCR_W / (float)SCR_H, 0.1f, 100.0f);
+        glm::mat4 view = camera.viewMatrix();
+        glm::mat4 model_m = glm::mat4(1.0f);
 
-       // lights (two moving lights)
-       glm::vec3 lightPosA = glm::vec3(5.0f * cos(time * 0.6f), 4.0f + sin(time * 0.7f), 5.0f * sin(time * 0.6f));
-       glm::vec3 lightColA = glm::vec3(1.0f, 0.9f, 0.7f);
-       glm::vec3 lightPosB = glm::vec3(-6.0f * cos(time * 0.4f), 3.4f + 0.3f * sin(time * 0.9f), -6.0f * sin(time * 0.4f));
-       glm::vec3 lightColB = glm::vec3(0.4f, 0.7f, 1.0f);
-       glUniform3fv(glGetUniformLocation(pbrProg, "lightPosA"), 1, glm::value_ptr(lightPosA));
-       glUniform3fv(glGetUniformLocation(pbrProg, "lightColorA"), 1, glm::value_ptr(lightColA));
-       glUniform3fv(glGetUniformLocation(pbrProg, "lightPosB"), 1, glm::value_ptr(lightPosB));
-       glUniform3fv(glGetUniformLocation(pbrProg, "lightColorB"), 1, glm::value_ptr(lightColB));
+        float ScaleFactor = 3.0f;
+        model_m = glm::scale(model_m, glm::vec3(ScaleFactor));
 
-       // bind textures
-       glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, texAlbedo);
-       glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, texNormal ? texNormal : texAlbedo);
-       glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, texMetallic ? texMetallic : texAlbedo);
-       glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, texRoughness ? texRoughness : texAlbedo);
-       glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, texAO ? texAO : texAlbedo);
 
-       if (mesh.vao) {
-           glBindVertexArray(mesh.vao);
-           glDrawElements(GL_TRIANGLES, mesh.count, GL_UNSIGNED_INT, 0);
-           glBindVertexArray(0);
-       }
-       else {
-           // fallback: draw a simple cube using immediate mode fallback (not ideal)
-       }
+        float walkPos = cos(currentFrame * walkSpeed) * walkRange;
+        // 沿 X 轴来回走（也可改成 Z 轴：glm::vec3(0.0f, walkAxis, walkPos)）
+        model_m = glm::translate(model_m, glm::vec3(walkPos, walkAxis, 0.0f));
 
-       glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-       // 2. extract bright parts to pingpong buffers (brightProg reads colorBuffers[1])
-       glUseProgram(brightProg);
-       glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.pingpongFBO[0]); // render once into pingpong0 first
-       glClear(GL_COLOR_BUFFER_BIT);
-       glActiveTexture(GL_TEXTURE0);
-       glBindTexture(GL_TEXTURE_2D, bloomFBO.colorBuffers[1]);
-       glBindVertexArray(quadVAO);
-       glDrawArrays(GL_TRIANGLES, 0, 6);
-       glBindVertexArray(0);
-       glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        model_m = glm::rotate(model_m, currentFrame * glm::radians(60.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        // uniforms
+        glUniformMatrix4fv(glGetUniformLocation(pbrProg, "projection"), 1, GL_FALSE, glm::value_ptr(proj));
+        glUniformMatrix4fv(glGetUniformLocation(pbrProg, "view"), 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(glGetUniformLocation(pbrProg, "model"), 1, GL_FALSE, glm::value_ptr(model_m));
+        glUniform3fv(glGetUniformLocation(pbrProg, "camPos"), 1, glm::value_ptr(camera.pos));
+        glUniform1f(glGetUniformLocation(pbrProg, "time"), time);
 
-       // 3. blur bright image (ping-pong)
-       bool horizontal = true;
-       int blurPasses = 10;
-       glUseProgram(blurProg);
-       for (int i = 0; i < blurPasses; i++) {
-           glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.pingpongFBO[horizontal]);
-           glUniform1i(glGetUniformLocation(blurProg, "horizontal"), horizontal ? 1 : 0);
-           glActiveTexture(GL_TEXTURE0);
-           if (i == 0) glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[0]); // first is bright result
-           else glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[!horizontal]);
-           glBindVertexArray(quadVAO);
-           glDrawArrays(GL_TRIANGLES, 0, 6);
-           glBindVertexArray(0);
-           horizontal = !horizontal;
-       }
-       glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        // lights (two moving lights)
+        glm::vec3 lightPosA = glm::vec3(5.0f * cos(time * 0.6f), 4.0f + sin(time * 0.7f), 5.0f * sin(time * 0.6f));
+        glm::vec3 lightColA = glm::vec3(1.0f, 0.9f, 0.7f);
+        glm::vec3 lightPosB = glm::vec3(-6.0f * cos(time * 0.4f), 3.4f + 0.3f * sin(time * 0.9f), -6.0f * sin(time * 0.4f));
+        glm::vec3 lightColB = glm::vec3(0.4f, 0.7f, 1.0f);
+        glUniform3fv(glGetUniformLocation(pbrProg, "lightPosA"), 1, glm::value_ptr(lightPosA));
+        glUniform3fv(glGetUniformLocation(pbrProg, "lightColorA"), 1, glm::value_ptr(lightColA));
+        glUniform3fv(glGetUniformLocation(pbrProg, "lightPosB"), 1, glm::value_ptr(lightPosB));
+        glUniform3fv(glGetUniformLocation(pbrProg, "lightColorB"), 1, glm::value_ptr(lightColB));
 
-       // 4. final composition
-       glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-       glUseProgram(combineProg);
-       glActiveTexture(GL_TEXTURE0);
-       glBindTexture(GL_TEXTURE_2D, bloomFBO.colorBuffers[0]); // original HDR scene color
-       glActiveTexture(GL_TEXTURE1);
-       // final blurred texture is in pingpongColorbuffers[!horizontal]
-       glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[!horizontal]);
-       glUniform1f(glGetUniformLocation(combineProg, "exposure"), 1.0f);
-       glUniform1f(glGetUniformLocation(combineProg, "bloomIntensity"), 1.2f);
-       glBindVertexArray(quadVAO);
-       glDrawArrays(GL_TRIANGLES, 0, 6);
+        // bind textures
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, texAlbedo);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, texNormal ? texNormal : texAlbedo);
+        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, texMetallic ? texMetallic : texAlbedo);
+        glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, texRoughness ? texRoughness : texAlbedo);
+        glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, texAO ? texAO : texAlbedo);
 
-       // swap
-       glfwSwapBuffers(window);
-       glfwPollEvents();
-   }
+        if (mesh.vao) {
+            glBindVertexArray(mesh.vao);
+            glDrawElements(GL_TRIANGLES, mesh.count, GL_UNSIGNED_INT, 0);
+            glBindVertexArray(0);
+        }
+        else {
+            // fallback: draw a simple cube using immediate mode fallback (not ideal)
+        }
 
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // 2. extract bright parts to pingpong buffers (brightProg reads colorBuffers[1])
+        glUseProgram(brightProg);
+        glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.pingpongFBO[0]); // render once into pingpong0 first
+        glClear(GL_COLOR_BUFFER_BIT);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, bloomFBO.colorBuffers[1]);
+        glBindVertexArray(quadVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // 3. blur bright image (ping-pong)
+        bool horizontal = true;
+        int blurPasses = 15;
+        glUseProgram(blurProg);
+        for (int i = 0;i < blurPasses;i++) {
+            glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO.pingpongFBO[horizontal]);
+            glUniform1i(glGetUniformLocation(blurProg, "horizontal"), horizontal ? 1 : 0);
+            glActiveTexture(GL_TEXTURE0);
+            if (i == 0) glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[0]); // first is bright result
+            else glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[!horizontal]);
+            glBindVertexArray(quadVAO);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            glBindVertexArray(0);
+            horizontal = !horizontal;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // 4. final composition
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glUseProgram(combineProg);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, bloomFBO.colorBuffers[0]); // original HDR scene color
+        glActiveTexture(GL_TEXTURE1);
+        // final blurred texture is in pingpongColorbuffers[!horizontal]
+        glBindTexture(GL_TEXTURE_2D, bloomFBO.pingpongColorbuffers[!horizontal]);
+        glUniform1f(glGetUniformLocation(combineProg, "exposure"), 8.0f);
+        glUniform1f(glGetUniformLocation(combineProg, "bloomIntensity"), 8.2f);
+        glBindVertexArray(quadVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        // swap
+        glfwSwapBuffers(window);
+        glfwPollEvents();
+    }
 
     glfwTerminate();
     return 0;
